@@ -18,6 +18,7 @@
     --warning: #d29922;
     --success: #3fb950;
     --info: #58a6ff;
+    --purple: #bc8cff;
     --panel-radius: 8px;
   }
   * { margin:0; padding:0; box-sizing:border-box; }
@@ -48,6 +49,17 @@
   }
   .status-badge.connected { background: rgba(63,185,80,0.15); color: var(--success); }
   .status-badge.disconnected { background: rgba(248,81,73,0.15); color: var(--danger); }
+
+  /* --- Search Bar --- */
+  .search-bar {
+    display: flex; gap: 6px; align-items: center;
+  }
+  .search-bar input {
+    background: var(--bg-tertiary); border: 1px solid var(--border);
+    color: var(--text-primary); padding: 4px 10px; border-radius: 6px;
+    font-size: 12px; width: 200px; outline: none;
+  }
+  .search-bar input:focus { border-color: var(--accent); }
 
   /* --- Main Layout --- */
   .main-layout {
@@ -88,6 +100,16 @@
   }
   .upload-btn:hover { background: var(--accent-hover); }
   .upload-info { margin-top: 16px; font-size: 12px; color: var(--text-secondary); }
+
+  /* --- OS Image Selector --- */
+  .os-selector {
+    margin-top: 16px; display: flex; gap: 8px; justify-content: center;
+  }
+  .os-selector select {
+    background: var(--bg-tertiary); border: 1px solid var(--border);
+    color: var(--text-primary); padding: 6px 12px; border-radius: 6px;
+    font-size: 13px;
+  }
 
   /* --- VNC Panel --- */
   .vnc-panel {
@@ -195,11 +217,67 @@
   .yara-match .rule-name { font-weight: 700; color: var(--danger); }
   .yara-match .rule-tags { color: var(--text-secondary); margin-top: 4px; }
 
+  /* --- Process Tree --- */
+  .process-tree { padding: 8px 12px; font-size: 12px; }
+  .proc-node {
+    padding: 4px 0 4px 20px;
+    border-left: 1px solid var(--border);
+    margin-left: 8px;
+  }
+  .proc-node:first-child { border-left: none; margin-left: 0; padding-left: 0; }
+  .proc-info {
+    display: flex; align-items: center; gap: 6px;
+    padding: 3px 6px; border-radius: 4px; cursor: pointer;
+    transition: background 0.15s;
+  }
+  .proc-info:hover { background: var(--bg-tertiary); }
+  .proc-pid { color: var(--text-secondary); font-family: monospace; font-size: 10px; }
+  .proc-name { font-weight: 600; color: var(--accent); }
+  .proc-cmdline { color: var(--text-secondary); font-size: 11px; margin-top: 2px; padding-left: 26px; word-break: break-all; }
+
+  /* --- MITRE ATT&CK --- */
+  .mitre-section { padding: 12px; }
+  .mitre-technique {
+    margin: 4px 0; padding: 8px 10px;
+    background: rgba(88,166,255,0.06);
+    border: 1px solid rgba(88,166,255,0.2);
+    border-radius: 6px; font-size: 12px;
+  }
+  .mitre-id { font-weight: 700; color: var(--accent); }
+  .mitre-name { margin-left: 8px; }
+  .mitre-tactic { color: var(--text-secondary); font-size: 11px; }
+  .mitre-confidence {
+    float: right; font-size: 10px; padding: 2px 8px;
+    border-radius: 10px; font-weight: 600;
+  }
+  .mitre-confidence.high { background: rgba(248,81,73,0.15); color: var(--danger); }
+  .mitre-confidence.medium { background: rgba(210,153,34,0.15); color: var(--warning); }
+  .mitre-confidence.low { background: rgba(63,185,80,0.15); color: var(--success); }
+
+  /* --- Kill Chain --- */
+  .kill-chain { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+  .kc-step {
+    padding: 3px 8px; border-radius: 4px; font-size: 10px;
+    border: 1px solid var(--border); color: var(--text-secondary);
+  }
+  .kc-step.observed { background: rgba(248,81,73,0.15); color: var(--danger); border-color: rgba(248,81,73,0.4); }
+
+  /* --- Threat Intel --- */
+  .ti-source {
+    margin: 8px 12px; padding: 10px 12px;
+    border-radius: 6px; font-size: 12px;
+    border: 1px solid var(--border);
+  }
+  .ti-source.found { border-color: rgba(248,81,73,0.4); background: rgba(248,81,73,0.06); }
+  .ti-source.clean { border-color: rgba(63,185,80,0.4); background: rgba(63,185,80,0.06); }
+  .ti-label { font-weight: 600; color: var(--text-primary); }
+
   /* --- Controls --- */
   .controls-bar {
     display: flex; gap: 6px; padding: 8px 12px;
     border-top: 1px solid var(--border);
     flex-shrink: 0;
+    flex-wrap: wrap;
   }
   .ctrl-btn {
     padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
@@ -229,8 +307,11 @@
 
 <!-- Header -->
 <header class="header">
-  <h1>🔬 <span>Open</span>Sandbox</h1>
+  <h1><span>Open</span>Sandbox</h1>
   <div class="header-actions">
+    <div class="search-bar">
+      <input type="text" id="searchInput" placeholder="Search samples..." onkeydown="if(event.key==='Enter')doSearch()">
+    </div>
     <span id="wsStatus" class="status-badge disconnected">Disconnected</span>
     <button class="ctrl-btn primary" onclick="showUpload()">+ New Analysis</button>
   </div>
@@ -243,6 +324,14 @@
     <p>Drop a file here or click to select</p>
     <input type="file" id="fileInput" style="display:none" onchange="handleFileSelect(event)">
     <button class="upload-btn" onclick="document.getElementById('fileInput').click()">Select File</button>
+    <div class="os-selector">
+      <select id="osImageSelect">
+        <option value="windows10.qcow2">Windows 10</option>
+        <option value="windows11.qcow2">Windows 11</option>
+        <option value="windows7.qcow2">Windows 7</option>
+        <option value="linux.qcow2">Linux (Ubuntu)</option>
+      </select>
+    </div>
     <div class="upload-info">Supports PE, ELF, documents, scripts, URLs &middot; Max 100MB</div>
   </div>
 </div>
@@ -253,7 +342,6 @@
   <!-- VNC Panel -->
   <div class="vnc-panel">
     <div id="vncPlaceholder" class="vnc-placeholder">
-      <div>🖥️</div>
       <div>Submit a sample to start the interactive VM</div>
     </div>
     <iframe id="vncFrame" style="display:none" src=""></iframe>
@@ -262,10 +350,12 @@
   <!-- Side Panel -->
   <div class="side-panel">
     <div class="tab-bar">
-      <button class="tab-btn active" onclick="switchSideTab('info')">Info</button>
-      <button class="tab-btn" onclick="switchSideTab('yara')">YARA <span id="yaraCount" class="badge" style="display:none">0</span></button>
-      <button class="tab-btn" onclick="switchSideTab('alerts')">Alerts <span id="alertCount" class="badge" style="display:none">0</span></button>
-      <button class="tab-btn" onclick="switchSideTab('http')">HTTP</button>
+      <button class="tab-btn active" onclick="switchSideTab(this,'info')">Info</button>
+      <button class="tab-btn" onclick="switchSideTab(this,'yara')">YARA <span id="yaraCount" class="badge" style="display:none">0</span></button>
+      <button class="tab-btn" onclick="switchSideTab(this,'mitre')">ATT&CK <span id="mitreCount" class="badge" style="display:none">0</span></button>
+      <button class="tab-btn" onclick="switchSideTab(this,'alerts')">Alerts <span id="alertCount" class="badge" style="display:none">0</span></button>
+      <button class="tab-btn" onclick="switchSideTab(this,'http')">HTTP</button>
+      <button class="tab-btn" onclick="switchSideTab(this,'ti')">Intel</button>
     </div>
     <div class="tab-content">
       <!-- Info Tab -->
@@ -278,6 +368,10 @@
       <div id="tab-yara" class="tab-page">
         <div id="yaraMatches"><div class="empty-state">No YARA matches</div></div>
       </div>
+      <!-- MITRE ATT&CK Tab -->
+      <div id="tab-mitre" class="tab-page">
+        <div id="mitreMapping" class="mitre-section"><div class="empty-state">No MITRE ATT&CK mappings yet</div></div>
+      </div>
       <!-- Alerts Tab -->
       <div id="tab-alerts" class="tab-page">
         <div id="suricataAlerts" class="event-list"><div class="empty-state">No alerts yet</div></div>
@@ -286,23 +380,31 @@
       <div id="tab-http" class="tab-page">
         <div id="httpRequests" class="event-list"><div class="empty-state">No HTTP requests captured</div></div>
       </div>
+      <!-- Threat Intel Tab -->
+      <div id="tab-ti" class="tab-page">
+        <div id="threatIntel"><div class="empty-state">Submit a sample to see threat intelligence</div></div>
+      </div>
     </div>
     <div class="controls-bar">
-      <button class="ctrl-btn" onclick="vmControl('snapshot')">📸 Snapshot</button>
-      <button class="ctrl-btn" onclick="vmControl('restore')">↩️ Restore</button>
-      <button class="ctrl-btn" onclick="vmControl('screenshot')">🖼️ Screenshot</button>
-      <button class="ctrl-btn danger" onclick="vmControl('reset')">⟲ Reset</button>
+      <button class="ctrl-btn" onclick="vmControl('snapshot')">Snapshot</button>
+      <button class="ctrl-btn" onclick="vmControl('restore')">Restore</button>
+      <button class="ctrl-btn" onclick="triggerMemDump()">Mem Dump</button>
+      <button class="ctrl-btn" onclick="downloadReport('pdf')">PDF Report</button>
+      <button class="ctrl-btn danger" onclick="vmControl('reset')">Reset</button>
     </div>
   </div>
 
   <!-- Bottom Panel - Event Streams -->
   <div class="bottom-panel">
     <div class="tab-bar">
-      <button class="tab-btn active" onclick="switchBottomTab('all')">All Events</button>
-      <button class="tab-btn" onclick="switchBottomTab('process')">Processes</button>
-      <button class="tab-btn" onclick="switchBottomTab('network')">Network</button>
-      <button class="tab-btn" onclick="switchBottomTab('file')">Files</button>
-      <button class="tab-btn" onclick="switchBottomTab('dns')">DNS</button>
+      <button class="tab-btn active" onclick="switchBottomTab(this,'all')">All Events</button>
+      <button class="tab-btn" onclick="switchBottomTab(this,'process')">Processes</button>
+      <button class="tab-btn" onclick="switchBottomTab(this,'network')">Network</button>
+      <button class="tab-btn" onclick="switchBottomTab(this,'file')">Files</button>
+      <button class="tab-btn" onclick="switchBottomTab(this,'dns')">DNS</button>
+      <button class="tab-btn" onclick="switchBottomTab(this,'registry')">Registry</button>
+      <button class="tab-btn" onclick="switchBottomTab(this,'ptree')">Process Tree</button>
+      <button class="tab-btn" onclick="switchBottomTab(this,'drops')">Drops</button>
     </div>
     <div class="tab-content">
       <div id="btab-all" class="tab-page active">
@@ -320,6 +422,15 @@
       <div id="btab-dns" class="tab-page">
         <div id="eventDns" class="event-list"></div>
       </div>
+      <div id="btab-registry" class="tab-page">
+        <div id="eventRegistry" class="event-list"></div>
+      </div>
+      <div id="btab-ptree" class="tab-page">
+        <div id="processTree" class="process-tree"><div class="empty-state">No process data yet</div></div>
+      </div>
+      <div id="btab-drops" class="tab-page">
+        <div id="fileDrops" class="event-list"><div class="empty-state">No file drops detected</div></div>
+      </div>
     </div>
   </div>
 </div>
@@ -335,6 +446,7 @@ let ws = null;
 let currentSession = null;
 let alertCount = 0;
 let yaraCount = 0;
+let mitreCount = 0;
 
 // --- Upload ---
 function showUpload() {
@@ -377,7 +489,6 @@ async function submitFile(file) {
 
 // --- Session ---
 function startSession(session) {
-  // Update info panel
   renderSessionInfo(session);
 
   // Show VNC
@@ -394,11 +505,25 @@ function startSession(session) {
 
   // Connect WebSocket
   connectWebSocket();
+
+  // Fetch threat intelligence
+  if (session.sample_hash) {
+    fetchThreatIntel(session.sample_hash);
+  }
+
+  // Start polling MITRE and process tree
+  setInterval(() => {
+    if (currentSession) {
+      fetchMitreMapping(currentSession.session_id);
+      fetchProcessTree(currentSession.session_id);
+      fetchFileDrops(currentSession.session_id);
+      fetchRegistryChanges(currentSession.session_id);
+    }
+  }, 5000);
 }
 
 function renderSessionInfo(session) {
   const info = document.getElementById('sampleInfo');
-  const hashes = session.hashes || {};
   info.innerHTML = `
     <div class="info-row"><span class="info-label">Session ID</span><span class="info-value">${session.session_id}</span></div>
     <div class="info-row"><span class="info-label">Filename</span><span class="info-value">${session.filename || 'N/A'}</span></div>
@@ -406,9 +531,10 @@ function renderSessionInfo(session) {
     <div class="info-row"><span class="info-label">SHA256</span><span class="info-value" title="${session.sample_hash || ''}">${(session.sample_hash || 'N/A').slice(0,32)}...</span></div>
     <div class="info-row"><span class="info-label">Started</span><span class="info-value">${session.started_at ? new Date(session.started_at).toLocaleTimeString() : 'N/A'}</span></div>
     <div class="info-row"><span class="info-label">YARA Hits</span><span class="info-value" style="color:${yaraCount > 0 ? 'var(--danger)' : 'var(--success)'}">${yaraCount}</span></div>
-    <div style="margin-top:12px">
-      <a href="${API_BASE}/session/${session.session_id}/pcap" class="ctrl-btn" style="text-decoration:none;display:inline-block">📦 Download PCAP</a>
-      <a href="${API_BASE}/session/${session.session_id}/report" class="ctrl-btn" style="text-decoration:none;display:inline-block;margin-left:4px">📄 Get Report</a>
+    <div style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap">
+      <a href="${API_BASE}/session/${session.session_id}/pcap" class="ctrl-btn" style="text-decoration:none;display:inline-block">PCAP</a>
+      <a href="${API_BASE}/session/${session.session_id}/report" class="ctrl-btn" style="text-decoration:none;display:inline-block">JSON Report</a>
+      <a href="${API_BASE}/session/${session.session_id}/report?format=pdf" class="ctrl-btn" style="text-decoration:none;display:inline-block">PDF Report</a>
     </div>
   `;
 }
@@ -421,7 +547,7 @@ function renderYaraMatches(matches) {
 
   el.innerHTML = matches.map(m => `
     <div class="yara-match">
-      <div class="rule-name">⚠ ${m.rule}</div>
+      <div class="rule-name">${m.rule}</div>
       <div class="rule-tags">${m.tags?.join(', ') || 'No tags'} &middot; ${m.namespace}</div>
       ${m.meta?.description ? `<div style="margin-top:4px;color:var(--text-secondary)">${m.meta.description}</div>` : ''}
     </div>
@@ -442,7 +568,6 @@ function connectWebSocket() {
   ws.onclose = () => {
     document.getElementById('wsStatus').className = 'status-badge disconnected';
     document.getElementById('wsStatus').textContent = 'Disconnected';
-    // Reconnect after 3s
     setTimeout(connectWebSocket, 3000);
   };
 
@@ -458,7 +583,6 @@ function handleEvent(event) {
   const type = event.event_type || event.type || 'unknown';
   const time = event.timestamp ? new Date(event.timestamp).toLocaleTimeString() : '';
 
-  // Route to appropriate panels
   if (type === 'alert') {
     addAlert(event);
     addEventToPanel('eventAll', time, 'alert', formatAlert(event));
@@ -478,7 +602,8 @@ function handleEvent(event) {
     addEventToPanel('eventFile', time, 'file', formatFile(event));
     addEventToPanel('eventAll', time, 'file', formatFile(event));
   } else if (type.startsWith('registry')) {
-    addEventToPanel('eventAll', time, 'registry', JSON.stringify(event).slice(0,200));
+    addEventToPanel('eventRegistry', time, 'registry', formatRegistry(event));
+    addEventToPanel('eventAll', time, 'registry', formatRegistry(event));
   } else {
     addEventToPanel('eventAll', time, type.slice(0,8), JSON.stringify(event).slice(0,300));
   }
@@ -486,7 +611,6 @@ function handleEvent(event) {
 
 function addEventToPanel(panelId, time, type, detail) {
   const panel = document.getElementById(panelId);
-  // Clear empty state
   const emptyState = panel.querySelector('.empty-state');
   if (emptyState) emptyState.remove();
 
@@ -499,7 +623,6 @@ function addEventToPanel(panelId, time, type, detail) {
   `;
   panel.prepend(item);
 
-  // Limit items
   while (panel.children.length > 500) panel.removeChild(panel.lastChild);
 }
 
@@ -556,7 +679,7 @@ function formatHttp(e) {
 function formatFlow(e) {
   const src = `${e.src_ip || ''}:${e.src_port || ''}`;
   const dst = `${e.dest_ip || ''}:${e.dest_port || ''}`;
-  return `${e.proto || 'TCP'} ${src} → ${dst}`;
+  return `${e.proto || 'TCP'} ${src} -> ${dst}`;
 }
 function formatProcess(e) {
   return e.image || e.process_name || e.message || JSON.stringify(e).slice(0,150);
@@ -564,18 +687,192 @@ function formatProcess(e) {
 function formatFile(e) {
   return e.path || e.filename || e.message || JSON.stringify(e).slice(0,150);
 }
+function formatRegistry(e) {
+  const key = e.key || '';
+  const value = e.value || '';
+  return `${e.type || 'SET'} ${key}${value ? ' = ' + value : ''}`;
+}
+
+// --- MITRE ATT&CK ---
+async function fetchMitreMapping(sessionId) {
+  try {
+    const resp = await fetch(`${API_BASE}/session/${sessionId}/mitre`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderMitreMapping(data);
+  } catch(e) {}
+}
+
+function renderMitreMapping(data) {
+  const el = document.getElementById('mitreMapping');
+  const techniques = data.techniques || [];
+  const coverage = data.tactics_coverage || [];
+
+  if (techniques.length === 0) return;
+
+  mitreCount = techniques.length;
+  const badge = document.getElementById('mitreCount');
+  badge.textContent = mitreCount;
+  badge.style.display = 'inline';
+
+  let html = '<div style="padding:0 0 8px 0;font-size:11px;color:var(--text-secondary)">Kill Chain Coverage</div>';
+  html += '<div class="kill-chain">';
+  for (const tc of coverage) {
+    html += `<span class="kc-step ${tc.observed ? 'observed' : ''}">${tc.tactic}</span>`;
+  }
+  html += '</div>';
+
+  html += `<div style="margin:12px 0 8px 0;font-size:11px;color:var(--text-secondary)">${techniques.length} Techniques Detected</div>`;
+  for (const t of techniques) {
+    const confClass = t.confidence >= 70 ? 'high' : t.confidence >= 40 ? 'medium' : 'low';
+    html += `
+      <div class="mitre-technique">
+        <span class="mitre-confidence ${confClass}">${t.confidence}%</span>
+        <span class="mitre-id">${t.technique_id}</span>
+        <span class="mitre-name">${t.technique_name}</span>
+        <div class="mitre-tactic">${t.tactic} &middot; Count: ${t.count || 1}</div>
+      </div>`;
+  }
+  el.innerHTML = html;
+}
+
+// --- Process Tree ---
+async function fetchProcessTree(sessionId) {
+  try {
+    const resp = await fetch(`${API_BASE}/session/${sessionId}/process-tree`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderProcessTree(data.tree || []);
+  } catch(e) {}
+}
+
+function renderProcessTree(tree) {
+  const el = document.getElementById('processTree');
+  if (!tree.length) return;
+
+  function renderNode(node) {
+    const name = node.name || (node.image || '').split('\\').pop() || `PID ${node.pid}`;
+    const cmdline = node.cmdline || '';
+    let html = `<div class="proc-node">
+      <div class="proc-info">
+        <span class="proc-pid">${node.pid}</span>
+        <span class="proc-name">${escapeHtml(name)}</span>
+        <span style="color:var(--text-secondary);font-size:10px">${node.event_count || 0} events</span>
+      </div>`;
+    if (cmdline) {
+      html += `<div class="proc-cmdline">${escapeHtml(cmdline.slice(0,200))}</div>`;
+    }
+    if (node.children && node.children.length) {
+      for (const child of node.children) {
+        html += renderNode(child);
+      }
+    }
+    html += '</div>';
+    return html;
+  }
+
+  el.innerHTML = tree.map(renderNode).join('');
+}
+
+// --- File Drops ---
+async function fetchFileDrops(sessionId) {
+  try {
+    const resp = await fetch(`${API_BASE}/session/${sessionId}/drops`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderFileDrops(data.drops || []);
+  } catch(e) {}
+}
+
+function renderFileDrops(drops) {
+  const el = document.getElementById('fileDrops');
+  if (!drops.length) return;
+
+  const emptyState = el.querySelector('.empty-state');
+  if (emptyState) emptyState.remove();
+
+  el.innerHTML = drops.map(d => `
+    <div class="event-item">
+      <span class="event-type file">DROP</span>
+      <span class="event-detail">
+        <strong>${escapeHtml(d.filename || d.full_path || 'unknown')}</strong>
+        ${d.size ? ` (${d.size} bytes)` : ''}
+        ${d.hashes ? `<br><span style="color:var(--text-secondary);font-size:10px">SHA256: ${d.hashes.sha256 || ''}</span>` : ''}
+        ${d.yara_matches?.length ? `<br><span style="color:var(--danger);font-size:10px">YARA: ${d.yara_matches.map(y=>y.rule).join(', ')}</span>` : ''}
+      </span>
+    </div>
+  `).join('');
+}
+
+// --- Registry Changes ---
+async function fetchRegistryChanges(sessionId) {
+  try {
+    const resp = await fetch(`${API_BASE}/session/${sessionId}/registry`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.changes && data.changes.length > 0) {
+      const el = document.getElementById('eventRegistry');
+      const emptyState = el.querySelector('.empty-state');
+      if (emptyState) emptyState.remove();
+    }
+  } catch(e) {}
+}
+
+// --- Threat Intelligence ---
+async function fetchThreatIntel(sha256) {
+  const el = document.getElementById('threatIntel');
+  el.innerHTML = '<div class="empty-state">Querying threat intelligence feeds...</div>';
+
+  try {
+    const resp = await fetch(`${API_BASE}/ti/hash/${sha256}`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderThreatIntel(data);
+  } catch(e) {
+    el.innerHTML = '<div class="empty-state">Threat intelligence query failed</div>';
+  }
+}
+
+function renderThreatIntel(data) {
+  const el = document.getElementById('threatIntel');
+  const sources = data.sources || [];
+
+  let html = '';
+  if (data.is_known_malware) {
+    html += `<div class="ti-source found" style="margin-top:8px">
+      <div class="ti-label" style="color:var(--danger)">KNOWN MALWARE</div>
+      ${data.threat_labels?.length ? `<div style="margin-top:4px;font-size:11px">Labels: ${data.threat_labels.join(', ')}</div>` : ''}
+      ${data.tags?.length ? `<div style="margin-top:4px;font-size:11px">Tags: ${data.tags.join(', ')}</div>` : ''}
+    </div>`;
+  }
+
+  for (const src of sources) {
+    const cls = src.found ? 'found' : 'clean';
+    html += `<div class="ti-source ${cls}">
+      <div class="ti-label">${src.source} - ${src.found ? 'FOUND' : 'Not found'}</div>`;
+    if (src.found) {
+      if (src.detection_ratio) html += `<div style="font-size:11px;margin-top:4px">Detection: ${src.detection_ratio}</div>`;
+      if (src.signature) html += `<div style="font-size:11px;margin-top:2px">Signature: ${src.signature}</div>`;
+      if (src.popular_threat_label) html += `<div style="font-size:11px;margin-top:2px">Label: ${src.popular_threat_label}</div>`;
+    }
+    html += '</div>';
+  }
+
+  if (!html) html = '<div class="empty-state">No threat intelligence data available</div>';
+  el.innerHTML = html;
+}
 
 // --- Tab Switching ---
-function switchSideTab(name) {
+function switchSideTab(btn, name) {
   document.querySelectorAll('.side-panel .tab-btn').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.side-panel .tab-page').forEach(p => p.classList.remove('active'));
-  event.target.classList.add('active');
+  btn.classList.add('active');
   document.getElementById(`tab-${name}`).classList.add('active');
 }
-function switchBottomTab(name) {
+function switchBottomTab(btn, name) {
   document.querySelectorAll('.bottom-panel .tab-btn').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.bottom-panel .tab-page').forEach(p => p.classList.remove('active'));
-  event.target.classList.add('active');
+  btn.classList.add('active');
   document.getElementById(`btab-${name}`).classList.add('active');
 }
 
@@ -587,6 +884,57 @@ async function vmControl(action) {
   } catch(e) {
     console.error('VM control error:', e);
   }
+}
+
+// --- Memory Dump ---
+async function triggerMemDump() {
+  if (!currentSession) return;
+  try {
+    const resp = await fetch(`${API_BASE}/session/${currentSession.session_id}/memdump`, { method: 'POST' });
+    const data = await resp.json();
+    alert(`Memory dump initiated: ${data.dump_path || 'check API'}`);
+  } catch(e) {
+    console.error('Memory dump error:', e);
+  }
+}
+
+// --- PDF Report ---
+function downloadReport(format) {
+  if (!currentSession) return;
+  window.open(`${API_BASE}/session/${currentSession.session_id}/report?format=${format}`, '_blank');
+}
+
+// --- Search ---
+async function doSearch() {
+  const q = document.getElementById('searchInput').value.trim();
+  if (!q) return;
+  try {
+    const resp = await fetch(`${API_BASE}/search`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({query: q, field: 'any', limit: 20})
+    });
+    const data = await resp.json();
+    const results = data.results || [];
+    if (results.length === 0) {
+      alert('No results found for: ' + q);
+    } else {
+      let msg = `Found ${results.length} result(s):\n`;
+      for (const r of results) {
+        msg += `\n- ${r.filename} (${r.session_id}) - ${r.status}`;
+      }
+      alert(msg);
+    }
+  } catch(e) {
+    console.error('Search error:', e);
+  }
+}
+
+// --- Utilities ---
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
 }
 </script>
 </body>

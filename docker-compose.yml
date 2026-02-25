@@ -11,6 +11,8 @@
 #   web          - Frontend UI (nginx)
 #   redis        - Event broker + pub/sub for real-time streaming
 #   postgres     - Analysis results + session storage
+#   mitmproxy    - TLS MITM proxy for SSL inspection (optional)
+#   tor-gateway  - Controlled internet access via Tor (optional)
 #
 # Host Requirements:
 #   - /dev/kvm available (bare-metal or nested virt)
@@ -46,12 +48,20 @@ services:
       - FAKENET_IP=${FAKENET_IP:-10.55.0.2}
       - MAX_ANALYSIS_TIME=${MAX_ANALYSIS_TIME:-300}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      # Anti-VM detection
+      - ANTI_VM_ENABLED=${ANTI_VM_ENABLED:-false}
+      - SMBIOS_MANUFACTURER=${SMBIOS_MANUFACTURER:-Dell Inc.}
+      - SMBIOS_PRODUCT=${SMBIOS_PRODUCT:-OptiPlex 7080}
+      - DISK_SERIAL=${DISK_SERIAL:-WD-WMATV5432109}
     volumes:
       - ./data/images:/opt/sandbox/images:ro
       - ./data/snapshots:/opt/sandbox/snapshots
       - ./data/pcaps:/opt/sandbox/pcaps
       - ./data/samples:/opt/sandbox/samples
       - ./data/reports:/opt/sandbox/reports
+      - ./data/drops:/opt/sandbox/drops
+      - ./data/memdumps:/opt/sandbox/memdumps
+      - ./config/qemu:/opt/sandbox/config:ro
       - qemu-monitor:/opt/sandbox/monitor
     networks:
       management:
@@ -153,16 +163,36 @@ services:
       - PCAP_PATH=/opt/sandbox/pcaps
       - SAMPLE_PATH=/opt/sandbox/samples
       - REPORT_PATH=/opt/sandbox/reports
+      - DROPS_PATH=/opt/sandbox/drops
+      - MEMDUMP_PATH=/opt/sandbox/memdumps
       - MAX_ANALYSIS_TIME=${MAX_ANALYSIS_TIME:-300}
       - VNC_HOST=172.20.0.10
       - VNC_PORT=5900
+      # Authentication
+      - AUTH_ENABLED=${AUTH_ENABLED:-false}
+      - AUTH_SECRET_KEY=${AUTH_SECRET_KEY:-opensandbox-change-me-in-production}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin}
+      # Threat Intelligence
+      - VIRUSTOTAL_API_KEY=${VIRUSTOTAL_API_KEY:-}
+      - OTX_API_KEY=${OTX_API_KEY:-}
+      # VM Pool
+      - MAX_CONCURRENT_VMS=${MAX_CONCURRENT_VMS:-4}
+      - IMAGES_PATH=/opt/sandbox/images
+      - SNAPSHOTS_PATH=/opt/sandbox/snapshots
+      # SMTP Gateway
+      - SMTP_ENABLED=${SMTP_ENABLED:-false}
+      - SMTP_PORT=${SMTP_GATEWAY_PORT:-2525}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
       - ./config/yara/rules:/opt/sandbox/yara/rules:ro
+      - ./data/images:/opt/sandbox/images:ro
       - ./data/pcaps:/opt/sandbox/pcaps
       - ./data/samples:/opt/sandbox/samples
       - ./data/reports:/opt/sandbox/reports
+      - ./data/drops:/opt/sandbox/drops
+      - ./data/memdumps:/opt/sandbox/memdumps
+      - ./data/snapshots:/opt/sandbox/snapshots
       - qemu-monitor:/opt/sandbox/monitor:ro
       - suricata-logs:/opt/sandbox/suricata-logs:ro
       - fakenet-logs:/opt/sandbox/fakenet-logs:ro
@@ -230,6 +260,45 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # --------------------------------------------------------
+  # mitmproxy - TLS MITM Proxy for SSL inspection
+  # Enable with: docker compose --profile mitm up
+  # --------------------------------------------------------
+  mitmproxy:
+    image: mitmproxy/mitmproxy:latest
+    container_name: sandbox-mitmproxy
+    command: mitmdump --mode transparent --showhost --set block_global=false -w /opt/mitmproxy/traffic.flow
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - mitmproxy-data:/opt/mitmproxy
+    networks:
+      sandbox:
+        ipv4_address: ${MITMPROXY_IP:-10.55.0.4}
+      management:
+    profiles:
+      - mitm
+    restart: unless-stopped
+
+  # --------------------------------------------------------
+  # Tor Gateway - Controlled internet access via Tor
+  # Enable with: docker compose --profile tor up
+  # --------------------------------------------------------
+  tor-gateway:
+    image: dperson/torproxy:latest
+    container_name: sandbox-tor
+    environment:
+      - TOR_NewCircuitPeriod=30
+    cap_add:
+      - NET_ADMIN
+    networks:
+      sandbox:
+        ipv4_address: ${TOR_IP:-10.55.0.5}
+      management:
+    profiles:
+      - tor
+    restart: unless-stopped
+
 # ============================================================
 # Networks
 # ============================================================
@@ -262,4 +331,6 @@ volumes:
   redis-data:
     driver: local
   postgres-data:
+    driver: local
+  mitmproxy-data:
     driver: local

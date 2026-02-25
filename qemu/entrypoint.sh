@@ -10,6 +10,8 @@ set -euo pipefail
 #   - Tap networking on internal bridge (for suricata capture)
 #   - QEMU Monitor Protocol socket (for API control)
 #   - PCAP capture on the bridge
+#   - Anti-VM detection patches (optional)
+#   - Memory dump support via QMP
 # ============================================================
 
 echo "[*] OpenSandbox QEMU starting..."
@@ -27,6 +29,12 @@ OVERLAY="/opt/sandbox/snapshots/session-overlay.qcow2"
 MONITOR_SOCK="/opt/sandbox/monitor/qemu-monitor.sock"
 QMP_SOCK="/opt/sandbox/monitor/qemu-qmp.sock"
 PCAP_FILE="/opt/sandbox/pcaps/session-$(date +%Y%m%d_%H%M%S).pcap"
+
+# Anti-VM detection settings
+ANTI_VM="${ANTI_VM_ENABLED:-false}"
+SMBIOS_MFR="${SMBIOS_MANUFACTURER:-Dell Inc.}"
+SMBIOS_PROD="${SMBIOS_PRODUCT:-OptiPlex 7080}"
+DISK_SER="${DISK_SERIAL:-WD-WMATV5432109}"
 
 # --- Verify base image exists ---
 if [ ! -f "$BASE_IMAGE" ]; then
@@ -69,6 +77,9 @@ iptables -t nat -A PREROUTING -i "$BRIDGE" -p udp --dport 53 \
 iptables -t nat -A PREROUTING -i "$BRIDGE" -p tcp --dport 53 \
     -j DNAT --to-destination "${FAKENET_IP}:53" 2>/dev/null || true
 
+# --- Create directories for drops and memdumps ---
+mkdir -p /opt/sandbox/drops /opt/sandbox/memdumps
+
 # --- Start PCAP capture on bridge ---
 echo "[*] Starting packet capture: $PCAP_FILE"
 tcpdump -i "$BRIDGE" -w "$PCAP_FILE" -U -n not arp &
@@ -91,6 +102,7 @@ fi
 echo "[*] Launching QEMU VM..."
 echo "    RAM: ${RAM}M | CPUs: ${CPUS} | Image: ${DISK_IMAGE}"
 echo "    VNC: :${VNC_DISP} | Bridge: ${BRIDGE}"
+echo "    Anti-VM: ${ANTI_VM}"
 
 QEMU_CMD=(
     qemu-system-x86_64
@@ -108,7 +120,7 @@ QEMU_CMD=(
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
 
     # --- Disk ---
-    -drive file="${OVERLAY}",format=qcow2,if=virtio,cache=writeback,discard=unmap
+    -drive file="${OVERLAY}",format=qcow2,if=virtio,cache=writeback,discard=unmap,serial="${DISK_SER}"
 
     # --- Network (TAP on bridge) ---
     -netdev tap,id=net0,ifname="${TAP}",script=no,downscript=no
@@ -143,12 +155,55 @@ QEMU_CMD=(
     -name "sandbox-guest"
 )
 
+# --- Anti-VM Detection Patches ---
+if [ "$ANTI_VM" = "true" ]; then
+    echo "[*] Applying anti-VM detection patches..."
+
+    # SMBIOS spoofing - hide QEMU/KVM identity
+    QEMU_CMD+=(
+        -smbios "type=0,vendor=American Megatrends Inc.,version=5.17,date=03/12/2023"
+        -smbios "type=1,manufacturer=${SMBIOS_MFR},product=${SMBIOS_PROD},version=1.0,serial=DELLSERIAL$(date +%s | tail -c 6),uuid=$(cat /proc/sys/kernel/random/uuid)"
+        -smbios "type=2,manufacturer=${SMBIOS_MFR},product=${SMBIOS_PROD},version=1.0"
+        -smbios "type=3,manufacturer=${SMBIOS_MFR},type=3"
+    )
+
+    # Override CPU model to hide hypervisor flag
+    # Replace the -cpu line by removing hv_* flags
+    QEMU_CMD=("${QEMU_CMD[@]/-cpu host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time/-cpu host,kvm=off,hypervisor=off}")
+
+    echo "[+] SMBIOS: manufacturer=${SMBIOS_MFR}, product=${SMBIOS_PROD}"
+    echo "[+] CPUID: hypervisor flag hidden"
+    echo "[+] Disk serial: ${DISK_SER}"
+fi
+
 # --- Set VNC password via monitor after boot ---
 (
     sleep 3
     if [ -n "$VNC_PASS" ]; then
         echo "set_password vnc ${VNC_PASS}" | socat - UNIX-CONNECT:"${MONITOR_SOCK}" 2>/dev/null || true
     fi
+) &
+
+# --- QMP listener for memory dumps ---
+(
+    sleep 5
+    echo "[*] QMP memory dump handler ready"
+    # Listen for memdump commands via Redis
+    while true; do
+        if [ -S "${QMP_SOCK}" ]; then
+            # Check for pending dump requests via a simple file-based queue
+            if [ -f "/tmp/memdump-request" ]; then
+                DUMP_PATH=$(cat /tmp/memdump-request)
+                echo "[*] Initiating memory dump to ${DUMP_PATH}..."
+                # QMP: dump-guest-memory
+                echo '{"execute":"qmp_capabilities"}' | socat - UNIX-CONNECT:"${QMP_SOCK}" 2>/dev/null || true
+                echo "{\"execute\":\"dump-guest-memory\",\"arguments\":{\"paging\":false,\"protocol\":\"file:${DUMP_PATH}\"}}" | socat - UNIX-CONNECT:"${QMP_SOCK}" 2>/dev/null || true
+                rm -f /tmp/memdump-request
+                echo "[+] Memory dump complete: ${DUMP_PATH}"
+            fi
+        fi
+        sleep 2
+    done
 ) &
 
 # --- Launch QEMU ---
