@@ -1,0 +1,265 @@
+# ============================================================
+# OpenSandbox - Docker Compose Stack
+# ANY.RUN-style interactive malware analysis platform
+#
+# Architecture:
+#   qemu-vm      - QEMU/KVM with Windows/Linux guest + VNC
+#   novnc        - Browser-based VNC client (websocket proxy)
+#   suricata     - Network IDS on sandbox traffic
+#   fakenet      - Fake internet services (DNS, HTTP, SMTP)
+#   api          - FastAPI orchestration + WebSocket streaming
+#   web          - Frontend UI (nginx)
+#   redis        - Event broker + pub/sub for real-time streaming
+#   postgres     - Analysis results + session storage
+#
+# Host Requirements:
+#   - /dev/kvm available (bare-metal or nested virt)
+#   - Docker Engine 24+ with Compose v2
+#   - Place your prepared .qcow2 in ./data/images/
+# ============================================================
+
+services:
+
+  # --------------------------------------------------------
+  # QEMU/KVM - Runs the guest VM with VNC and tap networking
+  # --------------------------------------------------------
+  qemu-vm:
+    build:
+      context: ./qemu
+      dockerfile: Dockerfile
+    container_name: sandbox-qemu
+    privileged: true
+    devices:
+      - /dev/kvm:/dev/kvm
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_ADMIN
+    environment:
+      - VM_RAM=${VM_RAM:-4096}
+      - VM_CPUS=${VM_CPUS:-2}
+      - VM_DISK_IMAGE=${VM_DISK_IMAGE:-windows10.qcow2}
+      - VNC_DISPLAY=${VNC_DISPLAY:-0}
+      - VNC_PASSWORD=${VNC_PASSWORD:-sandbox}
+      - SANDBOX_GATEWAY=${SANDBOX_GATEWAY:-10.55.0.1}
+      - VM_IP=${VM_IP:-10.55.0.10}
+      - FAKENET_IP=${FAKENET_IP:-10.55.0.2}
+      - MAX_ANALYSIS_TIME=${MAX_ANALYSIS_TIME:-300}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+    volumes:
+      - ./data/images:/opt/sandbox/images:ro
+      - ./data/snapshots:/opt/sandbox/snapshots
+      - ./data/pcaps:/opt/sandbox/pcaps
+      - ./data/samples:/opt/sandbox/samples
+      - ./data/reports:/opt/sandbox/reports
+      - qemu-monitor:/opt/sandbox/monitor
+    networks:
+      management:
+        ipv4_address: 172.20.0.10
+      sandbox:
+        ipv4_address: ${SANDBOX_GATEWAY:-10.55.0.1}
+    healthcheck:
+      test: ["CMD", "test", "-S", "/opt/sandbox/monitor/qemu-monitor.sock"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  # --------------------------------------------------------
+  # noVNC - Browser-based VNC client via WebSocket
+  # --------------------------------------------------------
+  novnc:
+    image: theasp/novnc:latest
+    container_name: sandbox-novnc
+    environment:
+      - DISPLAY_WIDTH=1280
+      - DISPLAY_HEIGHT=720
+      - RUN_XTERM=no
+      - VNC_HOST=172.20.0.10
+      - VNC_PORT=5900
+      - VNC_PASSWORD=${VNC_PASSWORD:-sandbox}
+    ports:
+      - "${NOVNC_PORT:-6080}:8080"
+    networks:
+      management:
+    depends_on:
+      qemu-vm:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # --------------------------------------------------------
+  # Suricata IDS - Network threat detection
+  # --------------------------------------------------------
+  suricata:
+    build:
+      context: ./suricata
+      dockerfile: Dockerfile
+    container_name: sandbox-suricata
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_NICE
+    environment:
+      - SURICATA_RULE_UPDATE=${SURICATA_RULE_UPDATE:-true}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+    volumes:
+      - ./config/suricata:/etc/suricata/custom:ro
+      - ./data/pcaps:/opt/sandbox/pcaps
+      - suricata-logs:/var/log/suricata
+    networks:
+      sandbox:
+        ipv4_address: ${SURICATA_IP:-10.55.0.3}
+      management:
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  # --------------------------------------------------------
+  # FakeNet - Simulated internet services for the sandbox
+  # --------------------------------------------------------
+  fakenet:
+    build:
+      context: ./fakenet
+      dockerfile: Dockerfile
+    container_name: sandbox-fakenet
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+    volumes:
+      - fakenet-logs:/var/log/fakenet
+    networks:
+      sandbox:
+        ipv4_address: ${FAKENET_IP:-10.55.0.2}
+      management:
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  # --------------------------------------------------------
+  # API Server - Orchestration, analysis, WebSocket streaming
+  # --------------------------------------------------------
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: sandbox-api
+    environment:
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-sandbox}:${POSTGRES_PASSWORD:-changeme_sandbox_2024}@postgres:5432/${POSTGRES_DB:-sandbox}
+      - YARA_RULES_PATH=/opt/sandbox/yara/rules
+      - PCAP_PATH=/opt/sandbox/pcaps
+      - SAMPLE_PATH=/opt/sandbox/samples
+      - REPORT_PATH=/opt/sandbox/reports
+      - MAX_ANALYSIS_TIME=${MAX_ANALYSIS_TIME:-300}
+      - VNC_HOST=172.20.0.10
+      - VNC_PORT=5900
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./config/yara/rules:/opt/sandbox/yara/rules:ro
+      - ./data/pcaps:/opt/sandbox/pcaps
+      - ./data/samples:/opt/sandbox/samples
+      - ./data/reports:/opt/sandbox/reports
+      - qemu-monitor:/opt/sandbox/monitor:ro
+      - suricata-logs:/opt/sandbox/suricata-logs:ro
+      - fakenet-logs:/opt/sandbox/fakenet-logs:ro
+    networks:
+      management:
+    depends_on:
+      - redis
+      - postgres
+    restart: unless-stopped
+
+  # --------------------------------------------------------
+  # Web UI - Frontend served via nginx
+  # --------------------------------------------------------
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: sandbox-web
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    networks:
+      management:
+    depends_on:
+      - api
+      - novnc
+    restart: unless-stopped
+
+  # --------------------------------------------------------
+  # Redis - Event broker + pub/sub for real-time streaming
+  # --------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: sandbox-redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    networks:
+      management:
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # --------------------------------------------------------
+  # PostgreSQL - Persistent storage for analysis results
+  # --------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: sandbox-postgres
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-sandbox}
+      - POSTGRES_USER=${POSTGRES_USER:-sandbox}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changeme_sandbox_2024}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      management:
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sandbox}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+# ============================================================
+# Networks
+# ============================================================
+networks:
+  # Management network - inter-service communication
+  management:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+
+  # Sandbox network - isolated VM traffic (monitored by suricata)
+  sandbox:
+    driver: bridge
+    internal: true  # NO external internet access
+    ipam:
+      config:
+        - subnet: ${SANDBOX_SUBNET:-10.55.0.0/24}
+
+# ============================================================
+# Volumes
+# ============================================================
+volumes:
+  qemu-monitor:
+    driver: local
+  suricata-logs:
+    driver: local
+  fakenet-logs:
+    driver: local
+  redis-data:
+    driver: local
+  postgres-data:
+    driver: local

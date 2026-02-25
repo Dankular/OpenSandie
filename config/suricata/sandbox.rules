@@ -1,0 +1,16 @@
+# OpenSandbox - Custom Suricata Rules
+# These supplement the default ET/ET Pro rulesets
+# SID range: 9000000-9000999
+
+# --- C2 Beaconing Patterns ---
+alert http any any -> any any (msg:"SANDBOX Potential C2 beacon - regular interval HTTP POST"; flow:to_server,established; http.method; content:"POST"; threshold:type both,track by_src,count 5,seconds 60; sid:9000001; rev:1;)
+
+# --- Suspicious DNS ---
+alert dns any any -> any any (msg:"SANDBOX DNS query for .onion.ws domain"; dns.query; content:".onion."; sid:9000010; rev:1;)
+alert dns any any -> any any (msg:"SANDBOX DNS query with high entropy subdomain"; dns.query; pcre:"/^[a-z0-9]{20,}\./"; sid:9000011; rev:1;)
+
+# --- Data Exfiltration ---
+alert http any any -> any any (msg:"SANDBOX Large HTTP POST (potential exfiltration)"; flow:to_server,established; http.method; content:"POST"; http.content_len; content:!"0"; isdataat:100000,relative; sid:9000020; rev:1;)
+
+# --- Common Malware User Agents ---
+alert http any any -> any any (msg:"SANDBOX Suspicious User-Agent string"; flow:to_server,established; http.user_agent; content:"Mozilla/4.0 (compatible|3b|)"; sid:9000030; rev:1;)

@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OpenSandbox - Interactive Malware Analysis</title>
+<style>
+  :root {
+    --bg-primary: #0d1117;
+    --bg-secondary: #161b22;
+    --bg-tertiary: #1c2333;
+    --border: #30363d;
+    --text-primary: #e6edf3;
+    --text-secondary: #8b949e;
+    --accent: #58a6ff;
+    --accent-hover: #79c0ff;
+    --danger: #f85149;
+    --warning: #d29922;
+    --success: #3fb950;
+    --info: #58a6ff;
+    --panel-radius: 8px;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* --- Header --- */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 16px;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border);
+    height: 48px;
+  }
+  .header h1 { font-size: 16px; font-weight: 600; }
+  .header h1 span { color: var(--accent); }
+  .header-actions { display: flex; gap: 8px; align-items: center; }
+  .status-badge {
+    padding: 3px 10px; border-radius: 12px; font-size: 11px;
+    font-weight: 600; text-transform: uppercase;
+  }
+  .status-badge.connected { background: rgba(63,185,80,0.15); color: var(--success); }
+  .status-badge.disconnected { background: rgba(248,81,73,0.15); color: var(--danger); }
+
+  /* --- Main Layout --- */
+  .main-layout {
+    display: grid;
+    grid-template-columns: 1fr 400px;
+    grid-template-rows: 1fr 280px;
+    height: calc(100vh - 48px);
+    gap: 1px;
+    background: var(--border);
+  }
+
+  /* --- Upload Overlay --- */
+  .upload-overlay {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.85);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 1000;
+    transition: opacity 0.3s;
+  }
+  .upload-overlay.hidden { display: none; }
+  .upload-box {
+    background: var(--bg-secondary);
+    border: 2px dashed var(--border);
+    border-radius: 16px;
+    padding: 60px 80px;
+    text-align: center;
+    max-width: 600px;
+    transition: border-color 0.2s;
+  }
+  .upload-box.dragover { border-color: var(--accent); }
+  .upload-box h2 { font-size: 24px; margin-bottom: 12px; }
+  .upload-box p { color: var(--text-secondary); margin-bottom: 24px; }
+  .upload-btn {
+    background: var(--accent); color: #fff; border: none;
+    padding: 12px 32px; border-radius: 8px; font-size: 15px;
+    cursor: pointer; font-weight: 600;
+    transition: background 0.2s;
+  }
+  .upload-btn:hover { background: var(--accent-hover); }
+  .upload-info { margin-top: 16px; font-size: 12px; color: var(--text-secondary); }
+
+  /* --- VNC Panel --- */
+  .vnc-panel {
+    background: #000;
+    position: relative;
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .vnc-panel iframe {
+    width: 100%; height: 100%; border: none;
+  }
+  .vnc-placeholder {
+    display: flex; align-items: center; justify-content: center;
+    height: 100%; color: var(--text-secondary); font-size: 14px;
+    flex-direction: column; gap: 8px;
+  }
+
+  /* --- Side Panel (Tabs) --- */
+  .side-panel {
+    grid-row: 1 / 3;
+    grid-column: 2;
+    background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .tab-bar {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    flex-shrink: 0;
+  }
+  .tab-btn {
+    padding: 10px 14px; background: none; border: none;
+    color: var(--text-secondary); font-size: 12px; cursor: pointer;
+    border-bottom: 2px solid transparent;
+    white-space: nowrap; font-weight: 500;
+    transition: color 0.2s, border-color 0.2s;
+  }
+  .tab-btn:hover { color: var(--text-primary); }
+  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-btn .badge {
+    background: var(--danger); color: #fff; font-size: 10px;
+    padding: 1px 6px; border-radius: 8px; margin-left: 4px;
+  }
+  .tab-content {
+    flex: 1; overflow-y: auto; padding: 0;
+  }
+  .tab-page { display: none; height: 100%; overflow-y: auto; }
+  .tab-page.active { display: block; }
+
+  /* --- Bottom Panel --- */
+  .bottom-panel {
+    grid-row: 2;
+    grid-column: 1;
+    background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .bottom-panel .tab-bar { background: var(--bg-tertiary); }
+
+  /* --- Event Items --- */
+  .event-list { padding: 4px; }
+  .event-item {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 6px 10px; border-bottom: 1px solid rgba(48,54,61,0.5);
+    font-size: 12px; font-family: 'SF Mono', 'Consolas', monospace;
+    line-height: 1.5;
+    animation: fadeIn 0.2s;
+  }
+  @keyframes fadeIn { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
+  .event-time { color: var(--text-secondary); flex-shrink: 0; width: 80px; }
+  .event-type {
+    flex-shrink: 0; width: 80px; font-weight: 600;
+    text-transform: uppercase; font-size: 10px;
+    padding: 2px 0;
+  }
+  .event-type.process { color: var(--accent); }
+  .event-type.network { color: var(--success); }
+  .event-type.file { color: var(--warning); }
+  .event-type.registry { color: #bc8cff; }
+  .event-type.alert { color: var(--danger); }
+  .event-type.dns { color: #39d353; }
+  .event-type.http { color: #58a6ff; }
+  .event-detail { flex: 1; word-break: break-all; color: var(--text-primary); }
+
+  /* --- Sample Info --- */
+  .sample-info { padding: 12px; }
+  .info-row {
+    display: flex; justify-content: space-between;
+    padding: 6px 0; border-bottom: 1px solid rgba(48,54,61,0.3);
+    font-size: 12px;
+  }
+  .info-label { color: var(--text-secondary); }
+  .info-value { font-family: 'SF Mono', monospace; color: var(--text-primary); text-align: right; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+
+  /* --- YARA Matches --- */
+  .yara-match {
+    margin: 8px 12px; padding: 10px 12px;
+    background: rgba(248,81,73,0.08);
+    border: 1px solid rgba(248,81,73,0.3);
+    border-radius: 6px; font-size: 12px;
+  }
+  .yara-match .rule-name { font-weight: 700; color: var(--danger); }
+  .yara-match .rule-tags { color: var(--text-secondary); margin-top: 4px; }
+
+  /* --- Controls --- */
+  .controls-bar {
+    display: flex; gap: 6px; padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .ctrl-btn {
+    padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-tertiary); color: var(--text-primary);
+    font-size: 12px; cursor: pointer;
+    transition: background 0.2s;
+  }
+  .ctrl-btn:hover { background: var(--border); }
+  .ctrl-btn.danger { border-color: var(--danger); color: var(--danger); }
+  .ctrl-btn.danger:hover { background: rgba(248,81,73,0.15); }
+  .ctrl-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text-secondary); }
+
+  .empty-state {
+    display: flex; align-items: center; justify-content: center;
+    height: 100%; color: var(--text-secondary); font-size: 13px;
+    flex-direction: column; gap: 4px;
+  }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header class="header">
+  <h1>🔬 <span>Open</span>Sandbox</h1>
+  <div class="header-actions">
+    <span id="wsStatus" class="status-badge disconnected">Disconnected</span>
+    <button class="ctrl-btn primary" onclick="showUpload()">+ New Analysis</button>
+  </div>
+</header>
+
+<!-- Upload Overlay -->
+<div id="uploadOverlay" class="upload-overlay">
+  <div id="uploadBox" class="upload-box">
+    <h2>Submit Sample for Analysis</h2>
+    <p>Drop a file here or click to select</p>
+    <input type="file" id="fileInput" style="display:none" onchange="handleFileSelect(event)">
+    <button class="upload-btn" onclick="document.getElementById('fileInput').click()">Select File</button>
+    <div class="upload-info">Supports PE, ELF, documents, scripts, URLs &middot; Max 100MB</div>
+  </div>
+</div>
+
+<!-- Main Layout -->
+<div class="main-layout">
+
+  <!-- VNC Panel -->
+  <div class="vnc-panel">
+    <div id="vncPlaceholder" class="vnc-placeholder">
+      <div>🖥️</div>
+      <div>Submit a sample to start the interactive VM</div>
+    </div>
+    <iframe id="vncFrame" style="display:none" src=""></iframe>
+  </div>
+
+  <!-- Side Panel -->
+  <div class="side-panel">
+    <div class="tab-bar">
+      <button class="tab-btn active" onclick="switchSideTab('info')">Info</button>
+      <button class="tab-btn" onclick="switchSideTab('yara')">YARA <span id="yaraCount" class="badge" style="display:none">0</span></button>
+      <button class="tab-btn" onclick="switchSideTab('alerts')">Alerts <span id="alertCount" class="badge" style="display:none">0</span></button>
+      <button class="tab-btn" onclick="switchSideTab('http')">HTTP</button>
+    </div>
+    <div class="tab-content">
+      <!-- Info Tab -->
+      <div id="tab-info" class="tab-page active">
+        <div id="sampleInfo" class="sample-info">
+          <div class="empty-state">No active session</div>
+        </div>
+      </div>
+      <!-- YARA Tab -->
+      <div id="tab-yara" class="tab-page">
+        <div id="yaraMatches"><div class="empty-state">No YARA matches</div></div>
+      </div>
+      <!-- Alerts Tab -->
+      <div id="tab-alerts" class="tab-page">
+        <div id="suricataAlerts" class="event-list"><div class="empty-state">No alerts yet</div></div>
+      </div>
+      <!-- HTTP Tab -->
+      <div id="tab-http" class="tab-page">
+        <div id="httpRequests" class="event-list"><div class="empty-state">No HTTP requests captured</div></div>
+      </div>
+    </div>
+    <div class="controls-bar">
+      <button class="ctrl-btn" onclick="vmControl('snapshot')">📸 Snapshot</button>
+      <button class="ctrl-btn" onclick="vmControl('restore')">↩️ Restore</button>
+      <button class="ctrl-btn" onclick="vmControl('screenshot')">🖼️ Screenshot</button>
+      <button class="ctrl-btn danger" onclick="vmControl('reset')">⟲ Reset</button>
+    </div>
+  </div>
+
+  <!-- Bottom Panel - Event Streams -->
+  <div class="bottom-panel">
+    <div class="tab-bar">
+      <button class="tab-btn active" onclick="switchBottomTab('all')">All Events</button>
+      <button class="tab-btn" onclick="switchBottomTab('process')">Processes</button>
+      <button class="tab-btn" onclick="switchBottomTab('network')">Network</button>
+      <button class="tab-btn" onclick="switchBottomTab('file')">Files</button>
+      <button class="tab-btn" onclick="switchBottomTab('dns')">DNS</button>
+    </div>
+    <div class="tab-content">
+      <div id="btab-all" class="tab-page active">
+        <div id="eventAll" class="event-list"><div class="empty-state">Waiting for events...</div></div>
+      </div>
+      <div id="btab-process" class="tab-page">
+        <div id="eventProcess" class="event-list"></div>
+      </div>
+      <div id="btab-network" class="tab-page">
+        <div id="eventNetwork" class="event-list"></div>
+      </div>
+      <div id="btab-file" class="tab-page">
+        <div id="eventFile" class="event-list"></div>
+      </div>
+      <div id="btab-dns" class="tab-page">
+        <div id="eventDns" class="event-list"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// OpenSandbox Frontend
+// ============================================================
+
+const API_BASE = '/api';
+const WS_BASE = `ws://${location.host}/ws`;
+let ws = null;
+let currentSession = null;
+let alertCount = 0;
+let yaraCount = 0;
+
+// --- Upload ---
+function showUpload() {
+  document.getElementById('uploadOverlay').classList.remove('hidden');
+}
+function hideUpload() {
+  document.getElementById('uploadOverlay').classList.add('hidden');
+}
+
+const uploadBox = document.getElementById('uploadBox');
+uploadBox.addEventListener('dragover', e => { e.preventDefault(); uploadBox.classList.add('dragover'); });
+uploadBox.addEventListener('dragleave', () => uploadBox.classList.remove('dragover'));
+uploadBox.addEventListener('drop', e => {
+  e.preventDefault();
+  uploadBox.classList.remove('dragover');
+  if (e.dataTransfer.files.length) submitFile(e.dataTransfer.files[0]);
+});
+
+function handleFileSelect(e) {
+  if (e.target.files.length) submitFile(e.target.files[0]);
+}
+
+async function submitFile(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  try {
+    uploadBox.innerHTML = '<h2>Uploading & scanning...</h2><p>Running YARA analysis</p>';
+    const resp = await fetch(`${API_BASE}/submit`, { method: 'POST', body: formData });
+    if (!resp.ok) throw new Error(`Upload failed: ${resp.status}`);
+    const session = await resp.json();
+    currentSession = session;
+    hideUpload();
+    startSession(session);
+  } catch(err) {
+    uploadBox.innerHTML = `<h2>Error</h2><p>${err.message}</p>
+      <button class="upload-btn" onclick="location.reload()">Retry</button>`;
+  }
+}
+
+// --- Session ---
+function startSession(session) {
+  // Update info panel
+  renderSessionInfo(session);
+
+  // Show VNC
+  document.getElementById('vncPlaceholder').style.display = 'none';
+  const vncFrame = document.getElementById('vncFrame');
+  vncFrame.style.display = 'block';
+  vncFrame.src = '/vnc/vnc.html?autoconnect=true&resize=scale';
+
+  // Show YARA matches
+  if (session.yara_matches && session.yara_matches.length > 0) {
+    yaraCount = session.yara_matches.length;
+    renderYaraMatches(session.yara_matches);
+  }
+
+  // Connect WebSocket
+  connectWebSocket();
+}
+
+function renderSessionInfo(session) {
+  const info = document.getElementById('sampleInfo');
+  const hashes = session.hashes || {};
+  info.innerHTML = `
+    <div class="info-row"><span class="info-label">Session ID</span><span class="info-value">${session.session_id}</span></div>
+    <div class="info-row"><span class="info-label">Filename</span><span class="info-value">${session.filename || 'N/A'}</span></div>
+    <div class="info-row"><span class="info-label">Status</span><span class="info-value">${session.status}</span></div>
+    <div class="info-row"><span class="info-label">SHA256</span><span class="info-value" title="${session.sample_hash || ''}">${(session.sample_hash || 'N/A').slice(0,32)}...</span></div>
+    <div class="info-row"><span class="info-label">Started</span><span class="info-value">${session.started_at ? new Date(session.started_at).toLocaleTimeString() : 'N/A'}</span></div>
+    <div class="info-row"><span class="info-label">YARA Hits</span><span class="info-value" style="color:${yaraCount > 0 ? 'var(--danger)' : 'var(--success)'}">${yaraCount}</span></div>
+    <div style="margin-top:12px">
+      <a href="${API_BASE}/session/${session.session_id}/pcap" class="ctrl-btn" style="text-decoration:none;display:inline-block">📦 Download PCAP</a>
+      <a href="${API_BASE}/session/${session.session_id}/report" class="ctrl-btn" style="text-decoration:none;display:inline-block;margin-left:4px">📄 Get Report</a>
+    </div>
+  `;
+}
+
+function renderYaraMatches(matches) {
+  const el = document.getElementById('yaraMatches');
+  const badge = document.getElementById('yaraCount');
+  badge.textContent = matches.length;
+  badge.style.display = matches.length > 0 ? 'inline' : 'none';
+
+  el.innerHTML = matches.map(m => `
+    <div class="yara-match">
+      <div class="rule-name">⚠ ${m.rule}</div>
+      <div class="rule-tags">${m.tags?.join(', ') || 'No tags'} &middot; ${m.namespace}</div>
+      ${m.meta?.description ? `<div style="margin-top:4px;color:var(--text-secondary)">${m.meta.description}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+// --- WebSocket ---
+function connectWebSocket() {
+  if (ws) ws.close();
+
+  ws = new WebSocket(`${WS_BASE}/events`);
+
+  ws.onopen = () => {
+    document.getElementById('wsStatus').className = 'status-badge connected';
+    document.getElementById('wsStatus').textContent = 'Live';
+  };
+
+  ws.onclose = () => {
+    document.getElementById('wsStatus').className = 'status-badge disconnected';
+    document.getElementById('wsStatus').textContent = 'Disconnected';
+    // Reconnect after 3s
+    setTimeout(connectWebSocket, 3000);
+  };
+
+  ws.onmessage = (msg) => {
+    try {
+      const event = JSON.parse(msg.data);
+      handleEvent(event);
+    } catch(e) {}
+  };
+}
+
+function handleEvent(event) {
+  const type = event.event_type || event.type || 'unknown';
+  const time = event.timestamp ? new Date(event.timestamp).toLocaleTimeString() : '';
+
+  // Route to appropriate panels
+  if (type === 'alert') {
+    addAlert(event);
+    addEventToPanel('eventAll', time, 'alert', formatAlert(event));
+  } else if (type === 'dns') {
+    addEventToPanel('eventDns', time, 'dns', formatDns(event));
+    addEventToPanel('eventAll', time, 'dns', formatDns(event));
+  } else if (type === 'http' || type === 'http_request') {
+    addHttpRequest(event);
+    addEventToPanel('eventAll', time, 'http', formatHttp(event));
+  } else if (type === 'flow') {
+    addEventToPanel('eventNetwork', time, 'network', formatFlow(event));
+    addEventToPanel('eventAll', time, 'network', formatFlow(event));
+  } else if (type.startsWith('process')) {
+    addEventToPanel('eventProcess', time, 'process', formatProcess(event));
+    addEventToPanel('eventAll', time, 'process', formatProcess(event));
+  } else if (type.startsWith('file')) {
+    addEventToPanel('eventFile', time, 'file', formatFile(event));
+    addEventToPanel('eventAll', time, 'file', formatFile(event));
+  } else if (type.startsWith('registry')) {
+    addEventToPanel('eventAll', time, 'registry', JSON.stringify(event).slice(0,200));
+  } else {
+    addEventToPanel('eventAll', time, type.slice(0,8), JSON.stringify(event).slice(0,300));
+  }
+}
+
+function addEventToPanel(panelId, time, type, detail) {
+  const panel = document.getElementById(panelId);
+  // Clear empty state
+  const emptyState = panel.querySelector('.empty-state');
+  if (emptyState) emptyState.remove();
+
+  const item = document.createElement('div');
+  item.className = 'event-item';
+  item.innerHTML = `
+    <span class="event-time">${time}</span>
+    <span class="event-type ${type}">${type}</span>
+    <span class="event-detail">${detail}</span>
+  `;
+  panel.prepend(item);
+
+  // Limit items
+  while (panel.children.length > 500) panel.removeChild(panel.lastChild);
+}
+
+function addAlert(event) {
+  alertCount++;
+  document.getElementById('alertCount').textContent = alertCount;
+  document.getElementById('alertCount').style.display = 'inline';
+
+  const el = document.getElementById('suricataAlerts');
+  const emptyState = el.querySelector('.empty-state');
+  if (emptyState) emptyState.remove();
+
+  const time = event.timestamp ? new Date(event.timestamp).toLocaleTimeString() : '';
+  const item = document.createElement('div');
+  item.className = 'event-item';
+  item.innerHTML = `
+    <span class="event-time">${time}</span>
+    <span class="event-type alert">ALERT</span>
+    <span class="event-detail">${formatAlert(event)}</span>
+  `;
+  el.prepend(item);
+}
+
+function addHttpRequest(event) {
+  const el = document.getElementById('httpRequests');
+  const emptyState = el.querySelector('.empty-state');
+  if (emptyState) emptyState.remove();
+
+  const time = event.timestamp ? new Date(event.timestamp).toLocaleTimeString() : '';
+  const item = document.createElement('div');
+  item.className = 'event-item';
+  item.innerHTML = `
+    <span class="event-time">${time}</span>
+    <span class="event-type http">${event.method || 'GET'}</span>
+    <span class="event-detail">${event.host || ''}${event.url || event.path || ''}</span>
+  `;
+  el.prepend(item);
+}
+
+// --- Formatters ---
+function formatAlert(e) {
+  const sig = e.alert?.signature || e.message || 'Unknown alert';
+  const severity = e.alert?.severity || '';
+  return `[${severity}] ${sig}`;
+}
+function formatDns(e) {
+  const q = e.dns?.rrname || e.query || '';
+  const t = e.dns?.rrtype || '';
+  return `${t} ${q}`;
+}
+function formatHttp(e) {
+  return `${e.method || 'GET'} ${e.host || ''}${e.url || e.path || ''}`;
+}
+function formatFlow(e) {
+  const src = `${e.src_ip || ''}:${e.src_port || ''}`;
+  const dst = `${e.dest_ip || ''}:${e.dest_port || ''}`;
+  return `${e.proto || 'TCP'} ${src} → ${dst}`;
+}
+function formatProcess(e) {
+  return e.image || e.process_name || e.message || JSON.stringify(e).slice(0,150);
+}
+function formatFile(e) {
+  return e.path || e.filename || e.message || JSON.stringify(e).slice(0,150);
+}
+
+// --- Tab Switching ---
+function switchSideTab(name) {
+  document.querySelectorAll('.side-panel .tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.side-panel .tab-page').forEach(p => p.classList.remove('active'));
+  event.target.classList.add('active');
+  document.getElementById(`tab-${name}`).classList.add('active');
+}
+function switchBottomTab(name) {
+  document.querySelectorAll('.bottom-panel .tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.bottom-panel .tab-page').forEach(p => p.classList.remove('active'));
+  event.target.classList.add('active');
+  document.getElementById(`btab-${name}`).classList.add('active');
+}
+
+// --- VM Control ---
+async function vmControl(action) {
+  if (!currentSession) return;
+  try {
+    await fetch(`${API_BASE}/session/${currentSession.session_id}/vm/${action}`, { method: 'POST' });
+  } catch(e) {
+    console.error('VM control error:', e);
+  }
+}
+</script>
+</body>
+</html>
