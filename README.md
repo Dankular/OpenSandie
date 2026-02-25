@@ -117,18 +117,56 @@ docker compose up -d --build
 ## API Endpoints
 
 ```
-POST   /api/submit              Upload sample for analysis
-GET    /api/sessions             List active sessions
-GET    /api/session/{id}         Get session details
-POST   /api/session/{id}/vm/{action}  VM control (snapshot/restore/reset)
-GET    /api/session/{id}/pcap    Download PCAP
-GET    /api/session/{id}/report  Get analysis report
-POST   /api/yara/scan           Scan file with YARA (no session)
-POST   /api/yara/reload         Reload YARA rules from disk
-GET    /api/suricata/alerts      Get Suricata IDS alerts
-GET    /api/fakenet/requests     Get captured HTTP requests
-WS     /ws/events               Real-time event stream (all)
-WS     /ws/suricata             Suricata events only
+# --- Core ---
+POST   /api/submit                        Upload sample for analysis
+GET    /api/sessions                       List active sessions
+GET    /api/session/{id}                   Get session details
+POST   /api/session/{id}/vm/{action}       VM control (snapshot/restore/reset)
+GET    /api/session/{id}/pcap              Download PCAP
+GET    /api/session/{id}/report            Get analysis report (JSON or PDF via ?format=pdf)
+
+# --- Behavioral Analysis ---
+GET    /api/session/{id}/process-tree      Get process tree (hierarchical + flat)
+POST   /api/session/{id}/memdump           Trigger VM memory dump
+POST   /api/session/{id}/memdump/scan      YARA scan latest memory dump
+GET    /api/session/{id}/drops             List collected file drops
+GET    /api/session/{id}/drops/{filename}  Download a dropped file
+GET    /api/session/{id}/registry          Get registry changes + persistence indicators
+GET    /api/session/{id}/mitre             Get MITRE ATT&CK TTP mapping
+
+# --- YARA ---
+POST   /api/yara/scan                      Scan file with YARA (no session)
+POST   /api/yara/reload                    Reload YARA rules from disk
+
+# --- Network ---
+GET    /api/suricata/alerts                Get Suricata IDS alerts
+GET    /api/fakenet/requests               Get captured HTTP requests
+
+# --- Authentication ---
+POST   /api/auth/register                  Register new user
+POST   /api/auth/login                     Login (returns JWT token)
+GET    /api/auth/me                        Get current user info
+
+# --- VM Pool ---
+GET    /api/pool/status                    Get VM pool status
+GET    /api/pool/images                    List available OS images
+POST   /api/pool/prewarm                   Pre-warm VM pool
+
+# --- Search ---
+POST   /api/search                         Search samples and sessions
+
+# --- Threat Intelligence ---
+GET    /api/ti/hash/{sha256}               Lookup hash in threat feeds
+GET    /api/ti/url?url=...                 Lookup URL in threat feeds
+GET    /api/session/{id}/ti                Enrich session with threat intel
+
+# --- Email Gateway ---
+GET    /api/smtp/status                    SMTP gateway status
+GET    /api/smtp/submissions               Recent email submissions
+
+# --- WebSocket ---
+WS     /ws/events                          Real-time event stream (all)
+WS     /ws/suricata                        Suricata events only
 ```
 
 ## Adding YARA Rules
@@ -220,27 +258,27 @@ opensandbox/
 - [x] REST API for automation
 
 ### Phase 2 — Behavioral Analysis
-- [ ] CAPEv2 capemon integration (API hooking DLL)
-- [ ] Process tree visualisation
-- [ ] Memory dump extraction and YARA scanning
-- [ ] File drop collection from guest
-- [ ] Registry change tracking
-- [ ] MITRE ATT&CK TTP mapping
+- [x] CAPEv2 capemon integration (API hooking DLL) — serial event bridge with capemon event format support
+- [x] Process tree visualisation — hierarchical process tree API + interactive UI tab
+- [x] Memory dump extraction and YARA scanning — QMP-based memory dump + YARA scan endpoint
+- [x] File drop collection from guest — file drop monitoring, YARA scanning, and download API
+- [x] Registry change tracking — real-time registry event tracking with persistence detection
+- [x] MITRE ATT&CK TTP mapping — 30+ techniques mapped across the full kill chain
 
 ### Phase 3 — Multi-Session & Scale
-- [ ] VM pool manager (pre-warmed snapshots)
-- [ ] Concurrent analysis sessions
-- [ ] User authentication
-- [ ] Sample database with search (Elasticsearch)
-- [ ] Multiple OS images (Win7/10/11, Linux)
-- [ ] Anti-VM-detection patches (QEMU ACPI/CPUID masking)
+- [x] VM pool manager (pre-warmed snapshots) — pool management with CoW overlay pre-warming
+- [x] Concurrent analysis sessions — multi-VM support with per-session isolation
+- [x] User authentication — JWT-based auth with role-based access control (admin/analyst/viewer)
+- [x] Sample database with search — full-text search across sessions, hashes, filenames, YARA rules
+- [x] Multiple OS images (Win7/10/11, Linux) — OS image selector in UI + image management API
+- [x] Anti-VM-detection patches (QEMU ACPI/CPUID masking) — SMBIOS spoofing, CPUID hiding, disk serial override
 
 ### Phase 4 — Advanced
-- [ ] TLS MITM proxy (mitmproxy integration)
-- [ ] Controlled internet access via VPN/Tor
-- [ ] Automated report generation (PDF)
-- [ ] Threat intelligence feed integration
-- [ ] Email submission (SMTP gateway)
+- [x] TLS MITM proxy (mitmproxy integration) — transparent mitmproxy container (enable with `--profile mitm`)
+- [x] Controlled internet access via VPN/Tor — Tor gateway container (enable with `--profile tor`)
+- [x] Automated report generation (PDF) — full PDF reports with YARA, Suricata, MITRE ATT&CK, process trees
+- [x] Threat intelligence feed integration — MalwareBazaar, ThreatFox, VirusTotal, URLhaus lookups
+- [x] Email submission (SMTP gateway) — SMTP gateway for automated email-based sample submission
 
 ## Security Notes
 
